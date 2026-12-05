@@ -1,0 +1,109 @@
+#include "synchronization.h"
+#include <iostream>
+#include <mutex>
+#include <semaphore>
+#include <thread>
+#include <barrier>
+#include <chrono>
+#include <vector>
+#include <cstdint>
+
+using namespace std;
+
+void testMutex(int threadCount, int iterations){
+    mutex mtx;
+    int64_t counter = 0;
+    vector<thread> threads;
+
+    auto start = chrono::steady_clock::now();
+
+    for (int i = 0; i < threadCount; i++){
+        threads.emplace_back([&](){
+            for (int j = 0; j < iterations; j++){
+                lock_guard<mutex> lock(mtx);
+                counter++;
+            }
+        });
+    }
+
+    for (auto& t : threads){
+        t.join();
+    }
+
+    auto end = chrono::steady_clock::now();
+
+    auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
+
+    cout << "\nMutex" << endl;
+    cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+    cout << "Result: " << counter << endl;
+    cout << "Execution time: " << duration.count() << " us" << endl;
+}
+
+void testSemaphore(int threadCount, int iterations){
+    counting_semaphore<1> sem(1);
+    int64_t counter = 0;
+    vector<thread> threads;
+
+    auto start = chrono::steady_clock::now();
+    for (int i = 0; i < threadCount; i++){
+        threads.emplace_back([&](){
+            for (int j = 0; j < iterations; j++){
+                sem.acquire();
+                counter++;
+                sem.release();
+            }
+        });
+    }
+
+    for (auto& t : threads){
+        t.join();
+    }
+
+    auto end = chrono::steady_clock::now();
+
+    auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
+
+    cout << "\nSemaphore" << endl;
+    cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+    cout << "Result: " << counter << endl;
+    cout << "Execution time: " << duration.count() << " us" << endl;
+
+}
+
+void testBarrier(int threadCount, int iterations){
+    barrier syncPoint(threadCount);
+
+    vector<int64_t> counters(threadCount, 0);
+    vector<thread> threads;
+
+    auto start = chrono::steady_clock::now();
+
+    for (int i = 0; i < threadCount; i++){
+        threads.emplace_back([&, i](){
+            for (int j = 0; j < iterations; j++){
+                counters[i]++;
+                syncPoint.arrive_and_wait();
+            }
+        });
+    }
+
+    for (auto& t : threads) {
+        t.join();
+    }
+
+    auto end = chrono::steady_clock::now();
+
+    int64_t counter = 0;
+
+    for (auto value : counters){
+        counter += value;
+    }
+    auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
+
+    cout << "\nBarrier" << endl;
+    cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+    cout << "Result: " << counter << endl;
+    cout << "Execution time: " << duration.count() << " us" << endl;
+
+}
