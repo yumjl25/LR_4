@@ -5,6 +5,7 @@ SRC = src/main.cpp src/race.cpp src/synchronization.cpp \
       src/movies.cpp src/philosophers.cpp
 
 TARGET = lab4
+BENCH_TARGET = bench_lab4
 
 all:
 	$(CXX) $(CXXFLAGS) $(SRC) -o $(TARGET)
@@ -12,7 +13,14 @@ all:
 run: all
 	./$(TARGET)
 
-clean:
-	rm -f $(TARGET)
+benchmark:
+	$(CXX) $(CXXFLAGS) benchmarks/benchmark.cpp \
+	src/synchronization.cpp -o $(BENCH_TARGET) -lbenchmark
 
-.PHONY: all run clean
+bench: benchmark
+	./$(BENCH_TARGET) --benchmark_repetitions=5
+
+clean:
+	rm -f $(TARGET) $(BENCH_TARGET)
+
+.PHONY: all run benchmark bench clean

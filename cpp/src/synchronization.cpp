@@ -7,10 +7,12 @@
 #include <chrono>
 #include <vector>
 #include <cstdint>
+#include <atomic>
+#include <condition_variable>
 
 using namespace std;
 
-void testMutex(int threadCount, int iterations){
+void testMutex(int threadCount, int iterations, bool printResult){
     mutex mtx;
     int64_t counter = 0;
     vector<thread> threads;
@@ -34,13 +36,15 @@ void testMutex(int threadCount, int iterations){
 
     auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
 
-    cout << "\nMutex" << endl;
-    cout << "Expected: " << int64_t(threadCount) * iterations << endl;
-    cout << "Result: " << counter << endl;
-    cout << "Execution time: " << duration.count() << " us" << endl;
+    if (printResult){
+        cout << "\nMutex" << endl;
+        cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+        cout << "Result: " << counter << endl;
+        cout << "Execution time: " << duration.count() << " us" << endl;
+    }
 }
 
-void testSemaphore(int threadCount, int iterations){
+void testSemaphore(int threadCount, int iterations, bool printResult){
     counting_semaphore<1> sem(1);
     int64_t counter = 0;
     vector<thread> threads;
@@ -64,14 +68,16 @@ void testSemaphore(int threadCount, int iterations){
 
     auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
 
-    cout << "\nSemaphore" << endl;
-    cout << "Expected: " << int64_t(threadCount) * iterations << endl;
-    cout << "Result: " << counter << endl;
-    cout << "Execution time: " << duration.count() << " us" << endl;
+    if (printResult){
+        cout << "\nSemaphore" << endl;
+        cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+        cout << "Result: " << counter << endl;
+        cout << "Execution time: " << duration.count() << " us" << endl;
+    }
 
 }
 
-void testBarrier(int threadCount, int iterations){
+void testBarrier(int threadCount, int iterations, bool printResult){
     barrier syncPoint(threadCount);
 
     vector<int64_t> counters(threadCount, 0);
@@ -101,9 +107,152 @@ void testBarrier(int threadCount, int iterations){
     }
     auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
 
-    cout << "\nBarrier" << endl;
-    cout << "Expected: " << int64_t(threadCount) * iterations << endl;
-    cout << "Result: " << counter << endl;
-    cout << "Execution time: " << duration.count() << " us" << endl;
+    if (printResult){
+        cout << "\nBarrier" << endl;
+        cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+        cout << "Result: " << counter << endl;
+        cout << "Execution time: " << duration.count() << " us" << endl;
+    }
 
+}
+
+void testSpinLock(int threadCount, int iterations, bool printResult){
+    atomic_flag flag = ATOMIC_FLAG_INIT;
+    int64_t counter = 0;
+    vector<thread> threads;
+
+    auto start = chrono::steady_clock::now();
+
+    for (int i = 0; i < threadCount; i++){
+        threads.emplace_back([&](){
+            for (int j = 0; j < iterations; j++){
+                while(flag.test_and_set(memory_order_acquire)){
+                }
+                counter++;
+
+                flag.clear(memory_order_release);
+            }
+        });
+    }
+
+    for (auto& t : threads){
+        t.join();
+    }
+
+    auto end = chrono::steady_clock::now();
+    auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
+
+    if (printResult){
+        cout << "\nSpinLock" << endl;
+        cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+        cout << "Result: " << counter << endl;
+        cout << "Execution time: " << duration.count() << " us" << endl;
+    }
+}
+
+void testSpinWait(int threadCount, int iterations, bool printResult){
+    atomic<bool> busy(false);
+    int64_t counter = 0;
+    vector<thread> threads;
+
+    auto start = chrono::steady_clock::now();
+
+    for (int i = 0; i < threadCount; i++){
+        threads.emplace_back([&]() {
+            for (int j = 0; j < iterations; j++){
+                while (true){
+                    while (busy.load(memory_order_relaxed)){
+                        this_thread::yield();
+                    }
+
+                    bool expected = false;
+
+                    if (busy.compare_exchange_weak(expected, true, memory_order_acquire, memory_order_relaxed)){
+                        break;
+                    }
+                }
+
+                counter++;
+
+                busy.store(false, memory_order_release);
+            }
+        });
+    }
+
+    for (auto& t : threads){
+        t.join();
+    }
+
+    auto end = chrono::steady_clock::now();
+
+    auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
+
+    if (printResult){
+        cout << "\nSpinWait" << endl;
+        cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+        cout << "Result: " << counter << endl;
+        cout << "Execution time: " << duration.count() << " us" << endl;
+    }
+}
+
+class Monitor {
+private:
+    mutex mtx;
+    condition_variable cv;
+    bool busy = false;
+    int64_t counter = 0;
+
+public:
+    void increment() {
+        unique_lock<mutex> lock(mtx);
+
+        cv.wait(lock, [&]() {
+            return !busy;
+        });
+
+        busy = true;
+        lock.unlock();
+
+        counter++;
+
+        lock.lock();
+        busy = false;
+        lock.unlock();
+
+        cv.notify_one();
+    }
+
+    int64_t getCounter() const {
+        return counter;
+    }
+};
+
+void testMonitor(int threadCount, int iterations, bool printResult){
+    Monitor monitor;
+    vector<thread> threads;
+
+    auto start = chrono::steady_clock::now();
+
+    for (int i = 0; i < threadCount; i++) {
+        threads.emplace_back([&]() {
+            for (int j = 0; j < iterations; j++) {
+                monitor.increment();
+            }
+        });
+    }
+
+    for (auto& t : threads) {
+        t.join();
+    }
+
+    auto end = chrono::steady_clock::now();
+
+    auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
+
+    if (printResult){
+        cout << "\nMonitor" << endl;
+        cout << "Expected: " << int64_t(threadCount) * iterations << endl;
+        cout << "Result: " << monitor.getCounter() << endl;
+        cout << "Execution time: " << duration.count() << " us" << endl;
+    }
 }

@@ -35,6 +35,9 @@ int main() {
     testMutex(threadCount, iterations);
     testSemaphore(threadCount, iterations);
     testBarrier(threadCount, iterations);
+    testSpinLock(threadCount, iterations);
+    testSpinWait(threadCount, iterations);
+    testMonitor(threadCount, iterations);
 
     return 0;
 }
